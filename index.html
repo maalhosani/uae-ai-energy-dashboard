@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UAE AI Data Center Energy Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700&family=Red+Hat+Text:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="dashboard/style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="top-in">
+    <div>
+      <h1>UAE AI Data Center Energy Dashboard</h1>
+      <p class="sub">A simulated three-building AI data center inspired by Stargate UAE. Compare a fixed-rule Baseline with five trained MARL agents under the operating conditions you choose.</p>
+    </div>
+    <div class="tags">
+      <span class="tag sim">Simulated data, not real measurements</span>
+      <span class="tag" id="engineTag">Starting the simulation engine…</span>
+    </div>
+  </div>
+</header>
+
+<main class="layout">
+  <aside class="panel controls" aria-label="Simulation parameters">
+    <form id="form" novalidate>
+      <div class="presets">
+        <label for="preset">Select an Operating Scenario</label>
+        <select id="preset">
+          <option value="default">Reference Scenario</option>
+          <option value="heat">Extreme Heat (+5 °C)</option>
+          <option value="dust">Dusty Week (Reduced Solar Output)</option>
+          <option value="nobat">No Battery Storage</option>
+          <option value="green">Expanded Solar and Battery Storage</option>
+          <option value="busy">High AI Workload (+10%)</option>
+          <option value="clean">Cleaner Grid (UAE 2030 Target)</option>
+          <option value="custom" hidden>Custom Scenario</option>
+        </select>
+      </div>
+      <p class="muted small" id="scenarioNote">The Reference Scenario reproduces the test week reported in our results.</p>
+      <div id="fields"><p class="muted">Loading parameters…</p></div>
+      <div id="formErrors" class="errors" role="alert" hidden></div>
+      <div class="actions">
+        <button type="submit" id="runBtn" class="btn primary" disabled>Run Simulation</button>
+        <button type="button" id="resetBtn" class="btn">Reset</button>
+      </div>
+      <p class="muted small" id="runNote">The simulation engine is loading. The first load usually takes 10–20 seconds.</p>
+    </form>
+  </aside>
+
+  <section class="results" aria-live="polite">
+    <div id="loading" class="panel loading">
+      <h2>Loading the Python Simulation in Your Browser</h2>
+      <div class="bar"><span id="loadBar"></span></div>
+      <p id="loadMsg" class="muted">Starting…</p>
+      <p class="muted small">The dashboard runs the same <code>campus_sim.py</code> and <code>marl.py</code> files as our Python notebooks, together with the agents trained in Simulation 5. No results are stored in advance; every result is calculated when the simulation runs.</p>
+    </div>
+
+    <div id="out" hidden>
+      <div class="panel headline">
+        <h2 id="headline"></h2>
+        <p id="subline" class="muted"></p>
+      </div>
+
+      <div class="kpis" id="kpis"></div>
+
+      <div class="two">
+        <div class="panel">
+          <h3>Operating Alerts</h3>
+          <ul id="alerts" class="alerts"></ul>
+        </div>
+        <div class="panel">
+          <h3>MARL Training Coverage and Limitations</h3>
+          <div id="familiar"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="chead">
+          <h3>Hourly Electricity Supply by Source</h3>
+          <div class="seg" data-target="supply"><button type="button" data-v="baseline">Baseline</button><button type="button" data-v="marl" class="on">MARL</button></div>
+        </div>
+        <div class="fig" id="supply"></div>
+        <div class="legend" id="supplyLeg"></div>
+      </div>
+
+      <div class="two">
+        <div class="panel">
+          <div class="chead">
+            <h3>Indoor Temperature by Building</h3>
+            <div class="seg" data-target="temps"><button type="button" data-v="baseline">Baseline</button><button type="button" data-v="marl" class="on">MARL</button></div>
+          </div>
+          <div class="fig" id="temps"></div>
+          <div class="legend" id="tempsLeg"></div>
+        </div>
+        <div class="panel">
+          <h3>Gas Backup Generation by Strategy</h3>
+          <div class="fig" id="gas"></div>
+          <div class="legend" id="gasLeg"></div>
+        </div>
+      </div>
+
+      <div class="two">
+        <div class="panel">
+          <h3>Battery State of Charge</h3>
+          <div class="fig" id="battery"></div>
+          <div class="legend" id="batteryLeg"></div>
+          <p class="muted small" id="batteryNote"></p>
+        </div>
+        <div class="panel">
+          <h3>Flexible AI Training Schedule (MARL)</h3>
+          <div class="fig" id="work"></div>
+          <div class="legend" id="workLeg"></div>
+          <div id="workStats" class="minis"></div>
+        </div>
+      </div>
+
+      <div class="two">
+        <div class="panel">
+          <h3>Energy Consumption by Category</h3>
+          <div id="breakdown"></div>
+        </div>
+        <div class="panel">
+          <h3>Solar Energy Use</h3>
+          <div id="solarUse"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Full Results Comparison</h3>
+        <div class="scroll"><table id="table"></table></div>
+        <p class="muted small">Smart Cooling is the rule-based strategy from Simulation 2. All three strategies are simulated under identical conditions: the same weather, solar output, battery and grid limit. The last column compares MARL with the selected Baseline.</p>
+      </div>
+
+      <div class="panel">
+        <h3>Energy-Saving Recommendations</h3>
+        <div id="recs" class="recs"></div>
+      </div>
+
+      <div class="two">
+        <details class="panel" id="checksBox">
+          <summary><h3>Validation Checks for This Run</h3><span id="checksSum"></span></summary>
+          <ul id="checks" class="checks"></ul>
+        </details>
+        <details class="panel">
+          <summary><h3>Methodology and Limitations</h3></summary>
+          <ul class="notes">
+            <li><b>Simulation engine.</b> The selected parameters are passed to <code>engine.py</code>, which runs the data center model in <code>campus_sim.py</code> (Simulations 1–4) and the trained agents in <code>marl.py</code> (Simulation 5). The Reference Scenario reproduces the test-week results presented in our report.</li>
+            <li><b>Simulated data.</b> The weather, solar output and AI workload are generated by the model. They are not measurements from a real UAE data center. Because the data center is simplified and scaled down, the results indicate the direction and approximate size of each effect rather than exact real-world values.</li>
+            <li><b>Comparison against the Baseline.</b> All savings and reductions in energy, cost and CO₂ are calculated as the difference between MARL and the selected Baseline under the same simulated conditions. Changing the Baseline cooling set point therefore changes the reported savings.</li>
+            <li><b>No retraining.</b> The agents were trained once, using 3-day periods with an outdoor temperature change of −2 to +3 °C, a solar capacity of 455–715 kW, a 2,000 kWh battery with a 500 kW rate and a 1,450 kW grid limit. They do not learn again when the parameters change, so their decisions become less reliable as conditions move further from this range.</li>
+            <li><b>Unfamiliar situations.</b> When the agents encounter a situation that they never observed during training, they use the Baseline action instead: a 24.0 °C set point, immediate AI training and automatic battery operation. The training coverage panel shows how often this happened.</li>
+            <li><b>Prices and emission factors.</b> The agents were trained with prices of 0.44 AED/kWh for grid electricity and 0.65 AED/kWh for gas backup. Changing prices or emission factors changes the calculated cost and CO₂, but it does not change the agents' decisions.</li>
+          </ul>
+        </details>
+      </div>
+      <footer class="foot muted small">IDS493 Capstone II, Zayed University · Towards Sustainable AI · All results on this page are calculated by the simulation above, using simulated data.</footer>
+    </div>
+  </section>
+</main>
+
+<div id="tip" class="tip" hidden></div>
+<script src="dashboard/app.js"></script>
+</body>
+</html>

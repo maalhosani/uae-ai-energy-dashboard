@@ -1,0 +1,5 @@
+Scenario,Cooling energy (kWh),Total energy (kWh),Cooling share (%),PUE,Gas backup (kWh),Hours in 23-25 C (%),Max temp (C)
+Normal week,62341.124,266577.547,23.386,1.384,6609.717,100.0,24.0
+Extreme heat (+4 °C),69960.215,274196.638,25.515,1.423,9844.697,100.0,24.0
+Less efficient cooling (−20% COP),77926.405,282162.828,27.618,1.464,14051.187,100.0,24.0
+Limited cooling capacity,61930.62,266167.043,23.268,1.381,6616.936,95.238,25.274

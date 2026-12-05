@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MARL simulation loop</title>
+<style>
+  html,body{margin:0;height:100%;background:#000}
+  video{width:100vw;height:100vh;object-fit:contain;display:block}
+  p{position:fixed;bottom:8px;left:0;right:0;text-align:center;color:#888;font:14px sans-serif;margin:0}
+</style>
+</head>
+<body>
+<!-- Open this file in Chrome on the TV computer. The video plays on a loop, muted, without controls.
+     Press F11 for full screen. Click once if the browser blocks autoplay. -->
+<video src="Stargate_MARL_Loop_TV.mp4" autoplay muted loop playsinline></video>
+<p id="hint">Click anywhere and press F11 for full screen</p>
+<script>
+  const v = document.querySelector("video");
+  document.body.addEventListener("click", () => { v.play(); document.documentElement.requestFullscreen?.().catch(() => {}); document.getElementById("hint").remove(); });
+  setTimeout(() => document.getElementById("hint")?.remove(), 8000);
+</script>
+</body>
+</html>
