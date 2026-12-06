@@ -28,33 +28,65 @@ const NOTES = {
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const fmt = (x, d = 0) => { const t = Number(x).toLocaleString("en-US", {minimumFractionDigits: d, maximumFractionDigits: d}); return /^-0(\.0+)?$/.test(t) ? t.slice(1) : t.startsWith("-") ? "−" + t.slice(1) : t; };
-let PARAMS = [], py = null, engine = null, last = null;
+let PARAMS = [], py = null, engine = null, last = null, busy = false, detailStale = false, runEndedAt = 0;
 const view = {supply: "marl", temps: "marl"};
 
-/* ---------------------------------------------------------------- settings form */
-function buildForm(params) {
-  PARAMS = params;
-  const groups = [...new Set(params.map(p => p.group))];
-  $("#fields").innerHTML = groups.map(g => `<div class="group"><h3>${esc(g)}</h3>${params.filter(p => p.group === g).map(p => `
-    <div class="field" id="f_${p.key}">
+/* ---------------------------------------------------------------- settings form
+   One set of values (vals) is shared by three sets of controls: the compact sliders on the Live Simulation
+   tab, the Advanced Settings window and the full form on the Detailed Analysis tab. Every input carries
+   data-key, and changing any of them updates the others. */
+const LIVE_KEYS = ["temp_shift", "workload_pct", "solar_kw", "battery_kwh", "grid_limit_kw", "baseline_sp"];
+const SHORT_UNIT = {"% of capacity": "%", "% of normal": "%"};
+const LIVE_LABEL = {workload_pct: "AI Computing Workload Change", baseline_sp: "Baseline Cooling Temperature"};
+let vals = {}, pending = false;
+const dec = p => p.step < 1 ? (p.step < 0.01 ? 3 : p.step < 0.1 ? 2 : 1) : 0;
+
+function fullField(p) {          // the original Detailed Analysis field
+  return `<div class="field" data-field="${p.key}">
       <div class="row1"><label for="n_${p.key}">${esc(p.label)}</label><span class="unit">${esc(p.unit)}</span></div>
       <div class="row2">
-        <input type="range" id="r_${p.key}" min="${p.min}" max="${p.max}" step="${p.step}" value="${p.default}" aria-label="${esc(p.label)} slider">
-        <input type="number" id="n_${p.key}" name="${p.key}" min="${p.min}" max="${p.max}" step="${p.step}" value="${p.default}" inputmode="decimal">
+        <input type="range" data-key="${p.key}" min="${p.min}" max="${p.max}" step="${p.step}" value="${p.default}" aria-label="${esc(p.label)} slider">
+        <input type="number" id="n_${p.key}" data-key="${p.key}" name="${p.key}" min="${p.min}" max="${p.max}" step="${p.step}" value="${p.default}" inputmode="decimal">
       </div>
       <p class="help">${esc(p.help)} <span class="muted">Allowed range: ${rng(p, p.min, p.max)}.</span></p>
       ${p.trained ? `<div class="trained">MARL training range: ${rng(p, p.trained[0], p.trained[1])}</div>` : ""}
-    </div>`).join("")}</div>`).join("");
-  for (const p of params) {
-    const r = $("#r_" + p.key), n = $("#n_" + p.key);
-    r.addEventListener("input", () => { n.value = r.value; checkForm(); syncPreset(); });
-    n.addEventListener("input", () => { if (n.value !== "" && isFinite(n.value)) r.value = n.value; checkForm(); syncPreset(); });
-  }
+    </div>`;
+}
+
+function compactField(p, prefix, withHelp = false) {   // Live Simulation sliders and Advanced Settings
+  const label = prefix === "lv" ? (LIVE_LABEL[p.key] || p.label) : p.label;
+  return `<div class="lf" data-field="${p.key}">
+      <div class="lrow"><label for="${prefix}_${p.key}">${esc(label)}</label>
+        <span class="lval"><input type="number" id="${prefix}_${p.key}" data-key="${p.key}" min="${p.min}" max="${p.max}" step="${p.step}" value="${p.default}" inputmode="decimal"><span class="u">${esc(prefix === "lv" ? (SHORT_UNIT[p.unit] || p.unit) : p.unit)}</span></span></div>
+      <input type="range" data-key="${p.key}" min="${p.min}" max="${p.max}" step="${p.step}" value="${p.default}" aria-label="${esc(label)} slider">
+      ${withHelp ? `<p class="help">${esc(p.help)} <span class="muted">Allowed range: ${rng(p, p.min, p.max)}.</span></p>` : ""}
+      ${p.trained ? `<div class="ltr">Outside the MARL training range (${rng(p, p.trained[0], p.trained[1])})</div>` : ""}
+    </div>`;
+}
+
+function buildForm(params) {
+  PARAMS = params;
+  for (const p of params) vals[p.key] = String(p.default);
+  const groups = [...new Set(params.map(p => p.group))];
+  $("#fields").innerHTML = groups.map(g => `<div class="group"><h3>${esc(g)}</h3>${params.filter(p => p.group === g).map(fullField).join("")}</div>`).join("");
+  $("#liveFields").innerHTML = LIVE_KEYS.map(k => compactField(params.find(p => p.key === k), "lv")).join("");
+  const rest = params.filter(p => !LIVE_KEYS.includes(p.key));
+  $("#advFields").innerHTML = [...new Set(rest.map(p => p.group))].map(g => `<div class="group"><h3>${esc(g)}</h3>${rest.filter(p => p.group === g).map(p => compactField(p, "ad", true)).join("")}</div>`).join("");
   checkForm();
 }
 
+function setVal(key, v, src) {
+  vals[key] = String(v);
+  const ok = v !== "" && isFinite(v);
+  document.querySelectorAll(`[data-key="${key}"]`).forEach(el => {
+    if (el === src) return;
+    if (el.type === "range" && !ok) return;
+    el.value = v;
+  });
+}
+
 function rng(p, a, b) {          // e.g. "−2.0 to 3.0 °C" or "2,000 kWh"
-  const d = p.step < 1 ? (p.step < 0.01 ? 3 : p.step < 0.1 ? 2 : 1) : 0;
+  const d = dec(p);
   const u = p.unit ? " " + p.unit : "";
   return a === b ? `${fmt(a, d)}${u}` : `${fmt(a, d)} to ${fmt(b, d)}${u}`;
 }
@@ -65,49 +97,58 @@ function syncPreset() {          // shows the matching scenario name, or "Custom
   for (const [name, pre] of Object.entries(PRESETS)) {
     if (PARAMS.every(p => Math.abs(Number(v[p.key]) - (pre[p.key] ?? p.default)) < 1e-9)) { match = name; break; }
   }
-  $("#preset").value = match;
+  document.querySelectorAll("[data-preset]").forEach(s => s.value = match);
   $("#scenarioNote").textContent = NOTES[match];
+  $("#liveNote").textContent = NOTES[match];
 }
 
-function readForm() {
-  const v = {};
-  for (const p of PARAMS) v[p.key] = $("#n_" + p.key).value;
-  return v;
-}
+function readForm() { return {...vals}; }
 
 function setForm(values) {
-  for (const p of PARAMS) {
-    const x = values[p.key] ?? p.default;
-    $("#n_" + p.key).value = x; $("#r_" + p.key).value = x;
-  }
+  for (const p of PARAMS) setVal(p.key, values[p.key] ?? p.default, null);
   checkForm();
 }
 
 function checkForm() {          // same rules as engine.validate(); Python checks again
-  const v = readForm(), errs = [];
+  const v = readForm(), errs = [], outside = [];
   for (const p of PARAMS) {
-    const f = $("#f_" + p.key), x = Number(v[p.key]);
+    const x = Number(v[p.key]);
     const bad = v[p.key] === "" || !isFinite(x) || x < p.min || x > p.max;
-    f.classList.toggle("bad", bad);
+    const out = !bad && !!p.trained && (x < p.trained[0] - 1e-9 || x > p.trained[1] + 1e-9);
+    document.querySelectorAll(`[data-field="${p.key}"]`).forEach(f => { f.classList.toggle("bad", bad); f.classList.toggle("outside", out); });
     if (bad) errs.push(`${p.label} must be a number between ${p.min} and ${p.max}${p.unit ? " " + p.unit : ""}.`);
-    f.classList.toggle("outside", !bad && !!p.trained && (x < p.trained[0] - 1e-9 || x > p.trained[1] + 1e-9));
+    if (out) outside.push(p.label);
   }
   const bk = Number(v.battery_kwh), bw = Number(v.battery_kw);
   if (bk > 0 && bw === 0) errs.push("A battery requires a charge and discharge rate above 0 kW. To simulate no battery, set the storage capacity to 0 kWh.");
   if (bk > 0 && bw > bk) errs.push("The battery charge and discharge rate (kW) cannot be larger than its storage capacity (kWh).");
   showErrors(errs);
-  $("#runBtn").disabled = !engine || errs.length > 0;
+  const w = $("#liveWarn"), notes = [];
+  if (outside.length) notes.push(`<b>Outside the MARL training range:</b> ${outside.map(esc).join(", ")}. The agents can still produce results, but their performance is less certain.`);
+  const sp = Number(v.baseline_sp);
+  if (isFinite(sp) && (sp < 23 || sp > 25)) notes.push("<b>Note:</b> The Baseline cooling temperature is outside the safe range of 23–25 °C.");
+  w.hidden = !notes.length;
+  w.innerHTML = notes.join("<br>");
+  for (const b of ["#runBtn", "#liveRun"]) $(b).disabled = !engine || busy || errs.length > 0;
   return errs;
 }
 
 function showErrors(errs) {
-  const box = $("#formErrors");
-  box.hidden = !errs.length;
-  box.innerHTML = errs.length ? `<ul>${errs.map(e => `<li>${esc(e)}</li>`).join("")}</ul>` : "";
+  const html = errs.length ? `<ul>${errs.map(e => `<li>${esc(e)}</li>`).join("")}</ul>` : "";
+  for (const sel of ["#formErrors", "#liveErrors"]) { const box = $(sel); box.hidden = !errs.length; box.innerHTML = html; }
+}
+
+function markPending(on) {        // settings changed since the last run
+  pending = on && !!last;
+  $("#liveRun").classList.toggle("pending", pending);
+  $("#liveRun").textContent = pending ? "Run Simulation with New Settings" : "Run Simulation";
 }
 
 /* ---------------------------------------------------------------- Python engine */
-function progress(pct, msg) { $("#loadBar").style.width = pct + "%"; $("#loadMsg").textContent = msg; }
+function progress(pct, msg) {
+  $("#loadBar").style.width = pct + "%"; $("#loadMsg").textContent = msg;
+  $("#liveLoadBar").style.width = pct + "%"; $("#liveLoadMsg").textContent = msg;
+}
 
 function loadScript(src) {
   return new Promise((ok, fail) => {
@@ -124,7 +165,7 @@ async function startEngine() {
   if (!base) throw new Error("Pyodide could not be loaded. Please check the internet connection.");
   py = await loadPyodide({indexURL: base});
   progress(35, "Loading NumPy and pandas…");
-  await py.loadPackage(["numpy", "pandas"], {messageCallback: m => { if (/Loading|Loaded/.test(m)) $("#loadMsg").textContent = m; }});
+  await py.loadPackage(["numpy", "pandas"], {messageCallback: m => { if (/Loading|Loaded/.test(m)) { $("#loadMsg").textContent = m; $("#liveLoadMsg").textContent = m; } }});
   progress(75, "Loading the simulation files and the trained agents…");
   for (const f of FILES) {
     const r = await fetch(f, {cache: "no-cache"});
@@ -139,8 +180,10 @@ async function startEngine() {
 }
 
 async function runSim() {
-  if (!engine || checkForm().length) return;
-  const btn = $("#runBtn"); btn.disabled = true; btn.textContent = "Running…";
+  if (!engine || busy || checkForm().length) return;      // prevents overlapping runs
+  busy = true; checkForm();
+  const btns = [$("#runBtn"), $("#liveRun")];
+  btns.forEach(b => b.textContent = "Calculating…");
   await new Promise(r => setTimeout(r, 30));
   try {
     const t0 = performance.now();
@@ -148,14 +191,35 @@ async function runSim() {
     if (!res.ok) { showErrors(res.errors); return; }
     res.ms = performance.now() - t0;
     res.scenarioName = $("#preset").selectedOptions[0].textContent;
-    last = res; render(res);
+    last = res;
     $("#loading").hidden = true; $("#out").hidden = false;
+    if (current === "detail") render(res); else detailStale = true;
+    Live.load(res);
   } catch (e) {
     showErrors(["The simulation stopped because of an error: " + e.message]);
+    Live.error("The simulation stopped because of an error: " + e.message);
   } finally {
-    btn.textContent = "Run Simulation"; checkForm();
+    busy = false; runEndedAt = performance.now(); btns.forEach(b => b.textContent = "Run Simulation"); markPending(false); checkForm();
   }
 }
+
+/* ---------------------------------------------------------------- tabs and full screen */
+let current = "live";
+function showTab(name) {
+  current = name;
+  document.querySelectorAll("[data-tab]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
+  $("#tab-live").hidden = name !== "live"; $("#tab-detail").hidden = name !== "detail";
+  document.body.classList.toggle("live-on", name === "live");
+  if (name === "detail" && detailStale && last) { detailStale = false; requestAnimationFrame(() => render(last)); }   // no new simulation, only drawing
+  Live.setVisible(name === "live");
+  if (location.hash !== "#" + name) history.replaceState(null, "", name === "live" ? location.pathname + location.search : "#detail");
+}
+
+function toggleFull() {
+  if (document.fullscreenElement) document.exitFullscreen?.();
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+}
+document.addEventListener("fullscreenchange", () => { $("#fsBtn").textContent = document.fullscreenElement ? "Exit Full Screen" : "Full Screen"; });
 
 /* ---------------------------------------------------------------- results */
 // Change compared with the Baseline. A percentage is misleading when the Baseline value is zero or
@@ -269,7 +333,8 @@ const charts = {};
 function setup(sel, draw) {
   const el = $(sel);
   if (charts[sel]) charts[sel].disconnect();
-  const ro = new ResizeObserver(() => draw(el)); ro.observe(el); charts[sel] = ro; draw(el);
+  const safe = () => { if (el.clientWidth > 20 && el.clientHeight > 20) draw(el); };   // skip while the tab is hidden
+  const ro = new ResizeObserver(safe); ro.observe(el); charts[sel] = ro; safe();
 }
 
 function frame(el, ymin, ymax, unit, o = {}) {
@@ -360,26 +425,58 @@ function barLineChart(sel, bars, lines, o = {}) {
 }
 
 /* ---------------------------------------------------------------- wiring */
-document.querySelectorAll(".seg").forEach(seg => seg.addEventListener("click", e => {
+document.querySelectorAll(".seg[data-target]").forEach(seg => seg.addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   seg.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
   view[seg.dataset.target] = b.dataset.v;
   seg.dataset.target === "supply" ? drawSupply() : drawTemps();
 }));
-$("#form").addEventListener("submit", e => { e.preventDefault(); runSim(); });
-$("#resetBtn").addEventListener("click", () => { setForm({}); syncPreset(); });
-$("#preset").addEventListener("change", e => { if (e.target.value === "custom") return; setForm(PRESETS[e.target.value] || {}); syncPreset(); if (engine) runSim(); });
+// Clicks made while Python was busy are delivered afterwards; their time stamps show they belong to the old run.
+const runOnce = e => { if (e.timeStamp && e.timeStamp < runEndedAt) return; runSim(); };
+$("#form").addEventListener("submit", e => { e.preventDefault(); runOnce(e); });
+$("#liveRun").addEventListener("click", runOnce);
+document.addEventListener("input", e => {
+  const k = e.target.dataset && e.target.dataset.key; if (!k) return;
+  setVal(k, e.target.value, e.target); checkForm(); syncPreset(); markPending(true);
+});
+$("#resetBtn").addEventListener("click", () => { setForm({}); syncPreset(); markPending(true); });
+document.querySelectorAll("[data-preset]").forEach(sel => sel.addEventListener("change", e => {
+  if (e.target.value === "custom") return;
+  setForm(PRESETS[e.target.value] || {}); syncPreset(); if (engine) runSim();
+}));
+document.querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+$("#fsBtn").addEventListener("click", toggleFull);
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("theme", t); } catch (e) {}
+  $("#themeBtn").textContent = t === "dark" ? "Light Mode" : "Dark Mode";
+  if (last && current === "detail") render(last);       // redraw so the charts pick up the new colours
+}
+$("#themeBtn").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
+$("#themeBtn").textContent = document.documentElement.dataset.theme === "dark" ? "Light Mode" : "Dark Mode";
+$("#advBtn").addEventListener("click", () => $("#advDlg").showModal());
+$("#advClose").addEventListener("click", () => $("#advDlg").close());
+$("#advDlg").addEventListener("click", e => { if (e.target === $("#advDlg")) $("#advDlg").close(); });
+$("#toDetailBtn").addEventListener("click", () => showTab("detail"));
+document.addEventListener("keydown", e => {
+  if (e.target.closest("input, select, textarea, button, dialog") || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "f" || e.key === "F") toggleFull();
+  else if (e.key === " " && current === "live") { e.preventDefault(); Live.togglePause(); }
+});
+window.addEventListener("hashchange", () => showTab(location.hash === "#detail" ? "detail" : "live"));
 
 (async () => {
   try {
     const r = await fetch("dashboard/params.json", {cache: "no-cache"});
     buildForm(await r.json());
+    showTab(location.hash === "#detail" ? "detail" : "live");
     await startEngine();
     checkForm();
     await runSim();
   } catch (e) {
     $("#loadMsg").textContent = "The simulation engine could not be started. " + e.message;
     $("#engineTag").textContent = "Engine error";
+    Live.error("The simulation engine could not be started. " + e.message);
   }
 })();
 }

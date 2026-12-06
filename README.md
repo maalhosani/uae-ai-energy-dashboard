@@ -21,7 +21,8 @@ Stargate_MARL_Project/
 ├── index.html                  ← the dashboard (open through a web server, see below)
 ├── run_dashboard.py            ← starts the dashboard on your computer
 ├── dashboard/
-│   ├── app.js                  ← loads Python in the browser, sends settings, draws results
+│   ├── app.js                  ← loads Python in the browser, shared settings, tabs, Detailed Analysis
+│   ├── live.js                 ← Live Simulation tab: replays the hourly results hour by hour
 │   ├── style.css               ← design (works on laptops and large TVs)
 │   ├── engine.py               ← connects the dashboard to the simulation (Python)
 │   └── params.json             ← the list of settings (labels, units, limits, defaults)
@@ -75,6 +76,17 @@ From the project folder:
 python run_dashboard.py
 ```
 Your browser opens `http://localhost:8000`. The first load takes about 10–20 seconds while Python starts inside the browser. After that, each run takes about one second.
+
+The dashboard has two tabs:
+
+- **Live Simulation** (opens first, fits on one screen): six main sliders, the scenario list, an *Advanced Settings…* window for the other eight settings, and playback controls. Select **Run Simulation** and watch the week play hour by hour: three live graphs (total demand, building temperatures, electricity supply), a picture of the three buildings and their power sources for the current hour, what each of the five agents decided in that hour, and eight cards with the **cumulative** results so far. At the end a summary table appears; with **Loop** on, the week restarts after 10 seconds.
+- **Detailed Analysis**: the full previous dashboard (all parameters, every chart, the comparison table, recommendations, validation checks, methodology and limitations) for the **same** run. Switching tabs never starts a new simulation.
+
+The dashboard opens in a dark "control room" theme, inspired by our supervisor's hackathon dashboards and easy to read on a TV. **Light Mode / Dark Mode** in the top bar switches the theme, and the browser remembers the choice.
+
+Controls: **Pause/Resume** (or the space bar), **Restart**, **Speed** (0.5×, 1×, 2×, 4×; at 1× a 7-day week takes about 42 seconds), **Loop**, and **Full Screen** (or the F key). For the TV: open the dashboard, select Full Screen, and leave Loop on.
+
+The Live Simulation is a *simulated real-time replay*: Python calculates the whole week first, and the page then shows those exact hourly results one hour at a time. Nothing is invented or smoothed, and the final values are identical to the Detailed Analysis tab.
 
 If the `pyodide/` folder is present, the dashboard works **without internet** (good for the poster day). Without it, it downloads Python-for-the-web from the jsDelivr CDN.
 
@@ -135,6 +147,9 @@ Values outside the range are refused, both in the page and again in Python. A ba
 | `marl.py` | Added `save_team_json` / `load_team_json` | The browser loads the agents from a JSON file instead of a pickle |
 | `marl.py` | `MARLTeam.policy` now breaks ties the same way every time, and uses the Baseline action in situations the agents never saw in training. It also counts those situations | Before, unseen situations led to a random choice, so new settings could give different answers each run. **The report results do not change** (0 unseen situations on the test week and the 30 unseen weeks). |
 | Tests | Added `tests/test_simulation.py` (31 tests) | Check calculations and consistency |
+| Dashboard (December) | New **Live Simulation** tab that fits on one screen and replays the run hour by hour, with live graphs, a building picture, agent decisions, cumulative cards, playback controls, loop and full screen. The previous dashboard is kept as the **Detailed Analysis** tab | Supervisor's feedback: keep visitors' attention, one screen, real-time graphs |
+| `engine.py` (December) | Returns a few more hourly values that already existed in the simulation (CO₂, missed training, solar, outdoor temperature, IT power per building, hours in range) and labels hours by simulated day (07:00–06:00). **No calculation changed** | Needed for the replay |
+| Tests (December) | 5 more Python tests (36 in total) and `tests/test_dashboard_browser.py` (43 browser tests) | Check the replay matches the Python results |
 
 The five-agent structure, the Q-learning method, the rewards, the training and the trained agents themselves are **unchanged**.
 
@@ -152,7 +167,7 @@ Each hour, for each building:
 Power supply order: solar → battery → grid (up to the limit) → gas backup.
 **Cost** = grid kWh × grid price + gas kWh × gas price. **CO₂** = grid kWh × grid factor + gas kWh × 0.577.
 
-`python tests/test_simulation.py` runs 31 tests. All pass:
+`python tests/test_simulation.py` runs 36 tests. All pass:
 
 - The report's numbers are reproduced exactly (Baseline 103,901 AED, Smart cooling 102,708 AED, MARL 102,453 AED, MARL gas 3,490 kWh)
 - The JSON agents (dashboard) behave exactly like the pickle agents (notebooks) in every hour
@@ -163,6 +178,9 @@ Power supply order: solar → battery → grid (up to the limit) → gas backup.
 - The model reacts in the right direction: hotter weather means more cooling, more solar means less grid, and a higher set point means less cooling
 - The dashboard's own checks pass in 7 different scenarios
 - Unrealistic inputs are refused
+- The hourly values used by the Live Simulation add up exactly to the reported totals (4 scenarios)
+
+`tests/test_dashboard_browser.py` checks the web page itself in a real browser (43 tests): playback, pause, speed, loop, tabs, sliders, warnings, full screen, no scrolling at six screen sizes from 1280×720 to 1920×1080, and that the final animated totals equal the Python results. See the top of the file for how to run it.
 
 The dashboard also runs 18 of these checks on **every** run and shows them under *Validation checks for this run*.
 
@@ -187,7 +205,17 @@ GitHub Pages only serves files. That works here, because the Python runs inside 
 
 Other options: **Netlify Drop** (drag the folder onto app.netlify.com/drop), or open the notebooks in **Google Colab** from GitHub.
 
+### Updating the website you already published
+Your site is already live, so you only need to replace the changed files in the same repository (the web address stays the same):
+
+1. Open your repository on github.com and click **Add file → Upload files**.
+2. Drag in `index.html`, the whole `dashboard` folder and the `tests` folder from this project, then click **Commit changes**. GitHub replaces the old files with the same names and adds the new one (`dashboard/live.js`).
+3. Wait 1–2 minutes for GitHub Pages to update (the *Actions* tab shows a green tick when it is done).
+4. Open the site and press **Ctrl + Shift + R** (Windows) or **Cmd + Shift + R** (Mac) once, so the browser loads the new version.
+
+You do not need to upload `simulation/` or `pyodide/` again: they did not change.
+
 ### Poster-day checklist
 - Open the dashboard once before the session starts, so the Python engine is loaded.
 - Keep the `pyodide/` folder in the project, and run `python run_dashboard.py` on the laptop. Then the dashboard works even if the Wi-Fi is down.
-- TV: run `video/play_loop.html` in full screen (F11).
+- TV: open the dashboard, select **Full Screen**, and leave **Loop** on. (The video `video/play_loop.html` is still available as a backup.)

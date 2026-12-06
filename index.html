@@ -7,29 +7,139 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700&family=Red+Hat+Text:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="dashboard/style.css">
+<script>/* dark "control room" theme by default; the Light/Dark button remembers the choice */
+try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "dark"; } catch (e) { document.documentElement.dataset.theme = "dark"; }</script>
+<link rel="stylesheet" href="dashboard/style.css?v=3">
 </head>
 <body>
 
-<header class="top">
-  <div class="top-in">
-    <div>
-      <h1>UAE AI Data Center Energy Dashboard</h1>
-      <p class="sub">A simulated three-building AI data center inspired by Stargate UAE. Compare a fixed-rule Baseline with five trained MARL agents under the operating conditions you choose.</p>
-    </div>
-    <div class="tags">
-      <span class="tag sim">Simulated data, not real measurements</span>
-      <span class="tag" id="engineTag">Starting the simulation engine…</span>
-    </div>
+<header class="topbar">
+  <div class="brand">
+    <h1>UAE AI Data Center Energy Dashboard</h1>
+    <span>Stargate UAE-inspired AI campus · Fixed-rule Baseline vs. five trained MARL agents</span>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="Dashboard views">
+    <button type="button" role="tab" id="tabLive" aria-controls="tab-live" aria-selected="true" data-tab="live">Live Simulation</button>
+    <button type="button" role="tab" id="tabDetail" aria-controls="tab-detail" aria-selected="false" data-tab="detail">Detailed Analysis</button>
+  </nav>
+  <div class="bar-right">
+    <span class="tag sim">Simulated data, not real measurements</span>
+    <span class="tag" id="engineTag">Starting the simulation engine…</span>
+    <button type="button" class="btn ghost" id="themeBtn" title="Switch between the dark and light colour themes">Light Mode</button>
+    <button type="button" class="btn ghost" id="fsBtn" title="Full screen (F)">Full Screen</button>
   </div>
 </header>
+
+<section id="tab-live" class="live" role="tabpanel" aria-labelledby="tabLive">
+  <aside class="panel lctl" aria-label="Operating conditions and playback">
+    <div class="lsec">
+      <label for="livePreset" class="lh">Operating Scenario</label>
+      <select id="livePreset" data-preset>
+        <option value="default">Reference Scenario</option>
+        <option value="heat">Extreme Heat (+5 °C)</option>
+        <option value="dust">Dusty Week (Reduced Solar Output)</option>
+        <option value="nobat">No Battery Storage</option>
+        <option value="green">Expanded Solar and Battery Storage</option>
+        <option value="busy">High AI Workload (+10%)</option>
+        <option value="clean">Cleaner Grid (UAE 2030 Target)</option>
+        <option value="custom" hidden>Custom Scenario</option>
+      </select>
+      <p class="lnote" id="liveNote">The Reference Scenario reproduces the test week reported in our results.</p>
+    </div>
+    <div id="liveFields" class="lfields"><p class="muted">Loading parameters…</p></div>
+    <button type="button" class="btn adv" id="advBtn">Advanced Settings…</button>
+    <div id="liveWarn" class="lwarn" role="status" hidden></div>
+    <div id="liveErrors" class="errors" role="alert" hidden></div>
+    <div class="agentsinfo">
+      <b>The five MARL agents</b>
+      <span><i style="background:var(--base)"></i>Three cooling agents: one set point per building</span>
+      <span><i style="background:var(--smart)"></i>Workload agent: delays flexible AI training (deadline 06:00)</span>
+      <span><i style="background:var(--bat)"></i>Battery agent: charges and discharges the battery</span>
+    </div>
+    <button type="button" class="btn primary run" id="liveRun" disabled>Run Simulation</button>
+    <div class="play" aria-label="Playback controls">
+      <button type="button" class="btn" id="pauseBtn" disabled>Pause</button>
+      <button type="button" class="btn" id="restartBtn" disabled>Restart</button>
+      <label class="spd"><span>Speed</span>
+        <select id="speedSel" aria-label="Playback speed">
+          <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+        </select></label>
+      <label class="loop"><input type="checkbox" id="loopChk" checked> Loop</label>
+    </div>
+  </aside>
+
+  <div class="lmain">
+    <div class="panel lstatus">
+      <div class="clock"><b id="clock">Day –</b><span id="clockSub">Waiting for the simulation engine</span></div>
+      <div class="prog" role="progressbar" aria-label="Simulation progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progBar"><span id="progFill"></span></div>
+      <div class="lstate"><span id="playState">Loading</span><span id="outdoorNow"></span></div>
+      <p class="lrt">Simulated real-time replay of hourly results calculated by our Python model. These are not live measurements from a physical data center.</p>
+    </div>
+
+    <div class="lkpis">
+      <div class="lkh"><b>Cumulative results so far</b><span id="kpiSpan">MARL compared with the Baseline under identical conditions</span></div>
+      <div class="lkrow" id="liveKpis"></div>
+    </div>
+
+    <div class="lgrid">
+      <div class="panel lc c-energy">
+        <div class="lch"><h2>Total Electricity Demand (kW)</h2><span class="lsub">Hourly demand of the whole campus</span></div>
+        <div class="lfig" id="lvEnergy"></div>
+        <div class="legend" id="lvEnergyLeg"></div>
+      </div>
+      <div class="panel lc c-campus">
+        <div class="lch"><h2>Data Center This Hour</h2><span class="lsub" id="campusSub">Controlled by MARL</span></div>
+        <div class="campus" id="campus"></div>
+        <ul class="agents" id="agents"></ul>
+      </div>
+      <div class="panel lc c-temp">
+        <div class="lch"><h2>Indoor Temperature by Building (°C)</h2>
+          <div class="seg" data-live="temps"><button type="button" data-v="baseline">Baseline</button><button type="button" data-v="marl" class="on">MARL</button></div></div>
+        <div class="lfig" id="lvTemps"></div>
+        <div class="legend" id="lvTempsLeg"></div>
+      </div>
+      <div class="panel lc c-supply">
+        <div class="lch"><h2>Electricity Supply by Source (kW)</h2>
+          <div class="seg" data-live="supply"><button type="button" data-v="baseline">Baseline</button><button type="button" data-v="marl" class="on">MARL</button></div></div>
+        <div class="lfig" id="lvSupply"></div>
+        <div class="legend" id="lvSupplyLeg"></div>
+      </div>
+      <div class="lover" id="liveLoad">
+        <div class="lbox">
+          <h2>Loading the Python Simulation in Your Browser</h2>
+          <div class="bar2"><span id="liveLoadBar"></span></div>
+          <p id="liveLoadMsg" class="muted">Starting…</p>
+          <p class="muted small">The first load usually takes 10–20 seconds.</p>
+        </div>
+      </div>
+      <div class="lover" id="liveEnd" hidden>
+        <div class="lbox end">
+          <h2 id="endTitle">Simulation Complete</h2>
+          <p class="muted small" id="endSub"></p>
+          <table class="endt" id="endTable"></table>
+          <p class="small" id="endNote"></p>
+          <div class="endb"><button type="button" class="btn primary" id="replayBtn">Replay</button><button type="button" class="btn" id="toDetailBtn">Open Detailed Analysis</button><span class="muted small" id="endCount"></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<dialog id="advDlg" class="advdlg" aria-labelledby="advTitle">
+  <div class="advh"><h2 id="advTitle">Advanced Settings</h2><button type="button" class="btn" id="advClose">Done</button></div>
+  <p class="muted small">These settings are also available in the Detailed Analysis tab. Select Run Simulation after changing them.</p>
+  <div id="advFields"></div>
+</dialog>
+
+<div id="tab-detail" role="tabpanel" aria-labelledby="tabDetail" hidden>
+<p class="dintro">A simulated three-building AI data center inspired by Stargate UAE. Compare a fixed-rule Baseline with five trained MARL agents under the operating conditions you choose. This tab shows the full results of the same simulation run as the Live Simulation tab.</p>
 
 <main class="layout">
   <aside class="panel controls" aria-label="Simulation parameters">
     <form id="form" novalidate>
       <div class="presets">
         <label for="preset">Select an Operating Scenario</label>
-        <select id="preset">
+        <select id="preset" data-preset>
           <option value="default">Reference Scenario</option>
           <option value="heat">Extreme Heat (+5 °C)</option>
           <option value="dust">Dusty Week (Reduced Solar Output)</option>
@@ -148,6 +258,7 @@
         <details class="panel">
           <summary><h3>Methodology and Limitations</h3></summary>
           <ul class="notes">
+            <li><b>Live Simulation replay.</b> The Live Simulation tab does not run a separate model. After the simulation has been calculated, it replays the hourly results of the same run, one simulated hour at a time (about four hours per second at 1× speed). Its cumulative values include only the hours shown so far, and its final values are identical to the results in this tab. It is a simulated real-time visualization, not live data from a physical data center.</li>
             <li><b>Simulation engine.</b> The selected parameters are passed to <code>engine.py</code>, which runs the data center model in <code>campus_sim.py</code> (Simulations 1–4) and the trained agents in <code>marl.py</code> (Simulation 5). The Reference Scenario reproduces the test-week results presented in our report.</li>
             <li><b>Simulated data.</b> The weather, solar output and AI workload are generated by the model. They are not measurements from a real UAE data center. Because the data center is simplified and scaled down, the results indicate the direction and approximate size of each effect rather than exact real-world values.</li>
             <li><b>Comparison against the Baseline.</b> All savings and reductions in energy, cost and CO₂ are calculated as the difference between MARL and the selected Baseline under the same simulated conditions. Changing the Baseline cooling set point therefore changes the reported savings.</li>
@@ -161,8 +272,10 @@
     </div>
   </section>
 </main>
+</div>
 
 <div id="tip" class="tip" hidden></div>
-<script src="dashboard/app.js"></script>
+<script src="dashboard/live.js?v=3"></script>
+<script src="dashboard/app.js?v=3"></script>
 </body>
 </html>

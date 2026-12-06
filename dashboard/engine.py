@@ -188,11 +188,16 @@ def _series(df, full=True):
         out.update({"it": df.it_kw, "solar_used": df.solar_used_kw, "battery_out": df.battery_discharge_kw,
                     "battery_in": df.battery_charge_kw, "soc": df.battery_soc_kwh, "curtailed": df.solar_curtailed_kw,
                     "training": df[[f"{b}|training_kw" for b in BUILDINGS]].sum(axis=1),
-                    "delayed": df.delayed_kwh, "backlog": df.backlog_kwh})
+                    "delayed": df.delayed_kwh, "backlog": df.backlog_kwh,
+                    # extra hourly outputs used by the Live Simulation replay (no new calculations)
+                    "co2": df.co2_kg, "missed": df.missed_deadline_kwh, "solar": df.solar_kw,
+                    "outdoor": df.outdoor_temp_c,
+                    "in_range": ((df[[f"{b}|temp_c" for b in BUILDINGS]] >= TEMP_MIN - 1e-6)
+                                 & (df[[f"{b}|temp_c" for b in BUILDINGS]] <= TEMP_MAX + 1e-6)).all(axis=1).astype(float)})
         for b in BUILDINGS:
             k = b[-1]
             out[f"temp_{k}"] = df[f"{b}|temp_c"]; out[f"sp_{k}"] = df[f"{b}|setpoint_c"]
-            out[f"cool_{k}"] = df[f"{b}|cooling_kw"]
+            out[f"cool_{k}"] = df[f"{b}|cooling_kw"]; out[f"it_{k}"] = df[f"{b}|it_kw"]
     return {k: [round(float(x), 3) for x in v] for k, v in out.items()}
 
 
@@ -360,10 +365,12 @@ def run(params_json="{}", team_json=None):
         "ok": True, "params": p, "warnings": warnings,
         "weather": {"min": float(week.outdoor_temp_c.min()), "max": float(week.outdoor_temp_c.max()),
                     "mean": float(week.outdoor_temp_c.mean())},
-        "labels": [f"Day {d} {h:02d}:00" for d, h in zip(week.day, week.hour_of_day)],
+        # simulated days run from 07:00 to 06:00 (the AI training deadline), matching the "Day" marks on the charts
+        "labels": [f"Day {i // 24 + 1} {h:02d}:00" for i, h in enumerate(week.hour_of_day)],
         "hour_of_day": [int(h) for h in week.hour_of_day], "outdoor": [round(float(x), 2) for x in week.outdoor_temp_c],
         "solar": [round(float(x), 2) for x in week.solar_kw],
         "summary": S,
+        "buildings": [{"key": b[-1], "name": b, "it_capacity_kw": float(cs.BUILDING_PARAMS[b]["it_capacity"])} for b in BUILDINGS],
         "series": {"baseline": _series(runs["baseline"]), "smart": _series(runs["smart"], full=False), "marl": _series(runs["marl"])},
         "savings": {"cost_aed": b["cost_aed"] - m["cost_aed"], "cost_pct": 100 * (b["cost_aed"] - m["cost_aed"]) / b["cost_aed"],
                     "co2_kg": b["co2_kg"] - m["co2_kg"], "co2_pct": 100 * (b["co2_kg"] - m["co2_kg"]) / b["co2_kg"],
